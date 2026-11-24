@@ -22,15 +22,11 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+!.env.market.example
 *.pem
 *.key
 *password*.txt
 /browser_profile/
-/airflow/runtime/
-/airflow/a72c_runtime/.env
-/airflow/a72c_runtime/secrets/
-/airflow/logs/
-/config/crawl.airflow.local.yaml
 
 # Binary drivers, executables and tools (reduces git push size)
 *.exe

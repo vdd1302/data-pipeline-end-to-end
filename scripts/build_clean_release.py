@@ -11,7 +11,8 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_FOLDERS = frozenset({'airflow','bi','config','docs','scripts','sql','src','tests','tools'})
-ROOT_FILES = frozenset({'README.md','requirements.txt','.gitignore','.env.example'})
+ROOT_FILES = frozenset({'README.md','requirements.txt','.gitignore','.dockerignore','.env.example',
+                        '.env.market.example','Dockerfile','docker-compose.yml'})
 BANNED_PATH_PARTS = frozenset({
     '.venv', '.venv312', 'venv', 'browser_profile', '__pycache__', '.pytest_cache',
     '.git', 'artifacts', 'logs', 'runtime', '.backups', 'debug', 'secrets',
@@ -24,13 +25,13 @@ def included(path: Path, root: Path=ROOT) -> bool:
     rel = path.relative_to(root)
     if not path.is_file() or any(p in BANNED_PATH_PARTS for p in rel.parts):
         return False
-    if path.name in BANNED_NAMES or path.name.startswith('.env.') and path.name != '.env.example':
+    if path.name in BANNED_NAMES or path.name.startswith('.env.') and path.name not in ('.env.example', '.env.market.example'):
         return False
     if len(rel.parts)==1:
         return path.name in ROOT_FILES
     if rel.parts[0] not in ALLOWED_FOLDERS:
         return False
-    return path.suffix.lower() in TEXT_EXTENSIONS or path.name in ('Dockerfile.market','.env.example','.gitignore')
+    return path.suffix.lower() in TEXT_EXTENSIONS or path.name in ('.env.example','.env.market.example','.gitignore')
 
 
 def build(output: Path, root: Path=ROOT) -> dict:

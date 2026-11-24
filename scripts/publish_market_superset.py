@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     sys.stdout.reconfigure(encoding='utf-8')
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--container', default='topcv-a61d-superset-isolated-superset-1')
+    parser.add_argument('--container', default='topcv-superset')
     parser.add_argument('--skip-validation', action='store_true',
                         help='Update BI configuration without executing chart validation requests')
     args = parser.parse_args()

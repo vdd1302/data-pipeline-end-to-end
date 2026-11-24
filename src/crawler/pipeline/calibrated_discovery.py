@@ -12,7 +12,7 @@ from selenium.common.exceptions import WebDriverException
 from src.crawler.parser import AccessChallenge, LayoutChanged
 from src.crawler.topcv import NavigationError
 from src.crawler.pipeline.discovery import _atomic_json, run_discovery
-from src.crawler.pipeline.m5_calibration import (
+from src.crawler.pipeline.route_calibration import (
     calibrate_browser, promote_route, with_timestamp,
 )
 

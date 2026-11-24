@@ -1,8 +1,10 @@
-name: topcv-market
+# Tên project quyết định tên container/volume (vd. topcv-market-e2e_market_db). Giữ nguyên tên của stack
+# đang chạy để dùng lại dữ liệu cũ; đổi tên sẽ tạo volume mới, rỗng.
+name: topcv-market-e2e
 x-common: &common
   build:
-    context: ..
-    dockerfile: airflow/Dockerfile.market
+    context: .
+    dockerfile: Dockerfile
   image: topcv-market-airflow:local
   environment: &environment
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
@@ -36,8 +38,8 @@ x-common: &common
     CHROMEDRIVER_PATH: /usr/bin/chromedriver
     MARKET_READER_PASSWORD: ${MARKET_READER_PASSWORD:?required}
   volumes:
-    - ../:/opt/airflow/project:ro
-    - ./market_dags:/opt/airflow/dags:ro
+    - ./:/opt/airflow/project:ro
+    - ./airflow/market_dags:/opt/airflow/dags:ro
     - market_logs:/opt/airflow/logs
     - market_config:/opt/airflow/config
     - market_browser:/opt/airflow/browser-profile
@@ -101,7 +103,7 @@ services:
     hostname: "${COMPOSE_PROJECT_NAME:-topcv-market}-scheduler"
     # Playwright v1.64.1 profile enables Chromium's user-namespace sandbox.
     security_opt:
-      - seccomp=./chromium-seccomp.json
+      - seccomp=./config/chromium-seccomp.json
     depends_on:
       market-init:
         condition: service_completed_successfully
@@ -115,8 +117,31 @@ services:
         condition: service_completed_successfully
       market-api:
         condition: service_healthy
+  # Dashboard BI (tùy chọn). Chỉ chạy khi bật profile: docker compose --profile bi up -d superset
+  superset:
+    profiles: [bi]
+    image: apache/superset:6.1.0-dev
+    container_name: topcv-superset
+    environment:
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:?required}
+      SUPERSET_CONFIG_PATH: /app/superset_config/superset_config.py
+      PYTHONPATH: /app/superset_config
+    ports:
+      - 127.0.0.1:8090:8088
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - superset_home:/app/superset_home
+      - ./config/superset_config.py:/app/superset_config/superset_config.py:ro
+    command: [superset, run, -h, 0.0.0.0, -p, '8088', --with-threads]
+    restart: unless-stopped
 volumes:
   market_db:
   market_logs:
   market_config:
   market_browser:
+  # Volume Superset cũ (chứa superset.db với dashboard đã xây). external: true = dùng lại volume có sẵn,
+  # compose không tự tạo hay xóa nó.
+  superset_home:
+    external: true
+    name: topcv-a61d-superset-isolated_a61d_superset_metadata

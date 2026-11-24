@@ -20,7 +20,7 @@ flowchart LR
 - **Raw DB:** `topcv_raw_storage`, schema `raw`, six physical tables. Append-only observations preserve history, errors and source provenance.
 - **Serving DW:** database `market` on the container PostgreSQL (host port 55440); schemas `staging`, `market_dw`, `market_ops`. The DW has 1 Fact + 7 Dimensions + 2 Bridges, **not** exactly the frozen historical `t4_dw` B3 prototype.
 - **Airflow DAGs:** `topcv_market_pipeline` (daily **19:00 Asia/Ho_Chi_Minh**); `topcv_scopes_recovery` (30-minute due-retry); `topcv_warehouse_recovery` (warehouse-only recovery). **All are paused upon creation**, and existing deployments must be paused manually.
-- **Dashboard:** Apache Superset, typically `http://localhost:8090` after explicitly deploying its isolated compose project.
+- **Dashboard:** Apache Superset, typically `http://localhost:8090`, started on demand with `docker compose --env-file .env.market --profile bi up -d superset` (service `superset` in the root `docker-compose.yml`).
 
 ## Quick start — Windows PowerShell, supervised/test-only
 
@@ -36,11 +36,11 @@ Copy-Item .env.example .env
 .\.venv312\Scripts\python.exe -m scripts.preflight_release
 
 # Bootstrap only the private market-db service. This does NOT crawl TopCV.
-docker compose --env-file .env.market -f airflow/docker-compose.market.yml up -d market-db
+docker compose --env-file .env.market up -d market-db
 # Explicit schema bootstrap (first run or on a verified clone after backup).
 .\.venv312\Scripts\python.exe -m scripts.run_market_pipeline initialize
 # Run Airflow, DAGs are still paused.
-docker compose --env-file .env.market -f airflow/docker-compose.market.yml up -d --build
+docker compose --env-file .env.market up -d --build
 .\.venv312\Scripts\python.exe -m scripts.run_market_pipeline plan
 .\.venv312\Scripts\python.exe -m scripts.run_market_pipeline status
 ```

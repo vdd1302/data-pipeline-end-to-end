@@ -177,23 +177,4 @@ PAGE_PRIMARY_SELECTORS = ", ".join((
 # Click targets grounded in the real TopCV UI audit; always verify applied state.
 SEARCH_FORM = "form#frm-search-job"
 KEYWORD_INPUT = "#frm-search-job input#keyword"
-CATEGORY_TRIGGER = "#category-filter-desktop-container-box-search-page-job .select-category"
-LOCATION_TRIGGER = "#location-selection-desktop-job-listing-box-search-job .select-multi-location"
 SEARCH_BUTTON = "#frm-search-job button.btn-search-job[type='submit']"
-
-# M1d: TopCV location-administration introduction modal, observed OPEN in
-# location_picker_open, location_selected, and before_submit in user M1c audit.
-LOCATION_NOTICE_OPEN = "#location-selection__notice-new-location.open"
-LOCATION_NOTICE_CONFIRM = (
-    "#location-selection__notice-new-location.open "
-    ".notice-new-location__modal-footer-btn"
-)
-
-# M1e: observed in the 2026-10-29 M1d audit (location_picker_open).
-# Unlike job cards, these selectors are strictly scoped to the search-form dropdown.
-LOCATION_PICKER = "#location-selection-desktop-job-listing-box-search-job .location-dropdown"
-LOCATION_MODE_OPTIONS = LOCATION_PICKER + " .location-dropdown-type__option"
-LOCATION_CITY_OPTIONS = LOCATION_PICKER + " .location-dropdown-options__city"
-LOCATION_CITY_TEXT = ".city-text__main"
-LOCATION_CITY_CHECKBOX = ".location-dropdown-options__city-wrapper .city-checkbox"
-LOCATION_APPLIED_LABEL = LOCATION_TRIGGER

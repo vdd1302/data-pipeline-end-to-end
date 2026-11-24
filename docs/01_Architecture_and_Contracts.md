@@ -5,7 +5,7 @@
 | Layer | Files | Input | Output | Key invariant |
 |---|---|---|---|---|
 | Source configuration | `config/crawl*.yaml`, `src/crawler/config.py` | 10 roles × 2 cities | 20 validated scope configs | A route candidate is NOT proof of authorization |
-| Source adapter | `src/crawler/topcv.py`, `parser.py`, `pipeline/t1_topcv_adapter.py` | Public HTML, subject to permission | Validated listing/detail data | Challenge/403/429 stop/defer; do not fabricate jobs |
+| Source adapter | `src/crawler/topcv.py`, `parser.py`, `pipeline/topcv_adapter.py` | Public HTML, subject to permission | Validated listing/detail data | Challenge/403/429 stop/defer; do not fabricate jobs |
 | Scheduling queue | `src/market_pipeline/crawl.py`, `market_ops.scope_queue` | Scope/day + host policies | Durable run IDs, task statuses | Single host advisory lock; Vietnamese calendar day boundary |
 | Raw ingestion | `src/raw_storage/ingestion.py`, `repository.py` | Parsed data with identifiers | `topcv_raw_storage.raw.*` | Atomic page+discovery commits; immutable captures per run |
 | Cleaning | `src/cleaning/` | Raw source & provenance | 45-field staging row | Preserve unknown values and quality flags |

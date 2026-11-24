@@ -18,7 +18,7 @@ from uuid import UUID, uuid4
 from selenium.common.exceptions import WebDriverException
 
 from src.crawler.parser import AccessChallenge, LayoutChanged
-from src.crawler.pipeline.t1_topcv_adapter import adapt_topcv_detail
+from src.crawler.pipeline.topcv_adapter import adapt_topcv_detail
 from src.crawler.topcv import NavigationError
 from src.crawler.pipeline.discovery import verified_route_for, run_discovery, VerifiedPageSinkError, CalibratedFirstPage
 from src.crawler.pipeline.detail import load_discovery_manifest, DiscoveryValidationError, _write_json

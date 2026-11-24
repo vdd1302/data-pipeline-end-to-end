@@ -15,11 +15,11 @@ import os
 from uuid import uuid4
 
 from src.crawler.pipeline.discovery import _atomic_json, verified_route_for
-from src.crawler.pipeline.m5_calibration import candidate_for
-from src.crawler.pipeline.m5c_checkpoint_raw import (
+from src.crawler.pipeline.route_calibration import candidate_for
+from src.crawler.pipeline.checkpoint_raw import (
     build_import_plan, check_database, commit_checkpoint, with_schedule,
 )
-from src.crawler.pipeline.m5b_unified import run_m5b
+from src.crawler.pipeline.calibrated_discovery import run_m5b
 from src.raw_storage.schedule import normalize_schedule_slot
 
 
@@ -235,7 +235,7 @@ def capture_scope(cfg, task, *, candidate_url=None, promote=False, new_capture=F
                   task.position_id / task.location_id)
         folder.mkdir(parents=True, exist_ok=True)
         token = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '_' + uuid4().hex[:8]
-        report_file = folder / f'm5b_unified_{task.position_id}_{task.location_id}_{token}.json'
+        report_file = folder / f'calibrated_discovery_{task.position_id}_{task.location_id}_{token}.json'
         discovery_file = folder / f'm5b_discovery_{task.position_id}_{task.location_id}_{token}.json'
         # Only one navigation to first page. Strict one-page limit matches M5c.
         try:

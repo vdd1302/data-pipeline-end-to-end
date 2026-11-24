@@ -18,9 +18,9 @@ Copy-Item .env.example .env
 .\.venv312\Scripts\python.exe -m scripts.prepare_market_runtime
 .\.venv312\Scripts\python.exe -m scripts.preflight_release
 # Start DB only, then explicitly initialize warehouse.
-docker compose --env-file .env.market -f airflow/docker-compose.market.yml up -d market-db
+docker compose --env-file .env.market up -d market-db
 .\.venv312\Scripts\python.exe -m scripts.run_market_pipeline initialize
-docker compose --env-file .env.market -f airflow/docker-compose.market.yml up -d --build
+docker compose --env-file .env.market up -d --build
 .\.venv312\Scripts\python.exe -m scripts.run_market_pipeline status
 ```
 

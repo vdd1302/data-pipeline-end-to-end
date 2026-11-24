@@ -24,6 +24,7 @@ def main():
         'MARKET_DB_PASSWORD': owner,
         'MARKET_READER_PASSWORD': reader,
         'MARKET_JWT_SECRET': secrets.token_hex(32),
+        'SUPERSET_SECRET_KEY': secrets.token_hex(32),
         'TOPCV_DW_DATABASE_URL': f'postgresql://market_owner:{owner}@127.0.0.1:55440/market',
         'TOPCV_RAW_CONTAINER_URL': make_conninfo(**raw_settings),
         'MARKET_CONTAINER_DW_URL': f'postgresql://market_owner:{owner}@market-db:5432/market',

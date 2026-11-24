@@ -102,7 +102,7 @@ def verified_route_for(position_id: str, location_id: str, *, config_path=None) 
     Invalid/missing evidence is NOT promoted to verified. The legacy
     ``VERIFIED_ROUTES`` is retained only for historical fixture tests.
     """
-    from .m8_registry import read_verified_registry, M8RegistryError
+    from .route_registry import read_verified_registry, M8RegistryError
 
     root = (Path(config_path).resolve().parent if config_path is not None
             else Path(__file__).resolve().parents[3] / 'config')

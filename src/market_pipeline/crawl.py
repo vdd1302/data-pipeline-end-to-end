@@ -17,7 +17,7 @@ from src.crawler.topcv import NavigationError, TopCVCrawler
 from src.crawler.pipeline.batch_runner import _candidate_map, route_for
 from src.crawler.pipeline.discovery import (_fold, _keyword_in_heading, is_keyword_route, validate_page_url,
     verify_listing_identity, pagination_from_html)
-from src.crawler.pipeline.t1_topcv_adapter import adapt_topcv_detail
+from src.crawler.pipeline.topcv_adapter import adapt_topcv_detail
 from src.raw_storage.schedule import scheduled_run_id
 from src.raw_storage.db import get_connection, PROJECT_ROOT
 from src.raw_storage.ingestion import RawIngestion

@@ -101,7 +101,7 @@ Phải thấy database `topcv_raw_storage` và `runs` không phải `None`. Raw 
 
 ```powershell
 .\.venv312\Scripts\python.exe -m scripts.prepare_market_runtime
-$DC = @('--env-file', '.env.market', '-f', 'airflow/docker-compose.market.yml')
+$DC = @('--env-file', '.env.market')
 docker compose @DC config --quiet
 docker compose @DC build market-scheduler
 docker compose @DC up -d --wait market-db
@@ -371,15 +371,13 @@ Sau một ngày thành công, theo dõi thêm ít nhất một ngày mới để
 
 **12. Nếu cần nghiệm thu cả dashboard Superset**
 
-Đây là phần tùy chọn của luồng BI, tách khỏi Airflow. Compose BI hiện dùng image `apache/superset:6.1.0-dev` và `superset run`; cần nghiệm thu/chuẩn hóa deployment riêng trước khi đưa BI vào production.
+Đây là phần tùy chọn của luồng BI, tách khỏi Airflow. Service `superset` (profile `bi`) trong `docker-compose.yml` dùng image `apache/superset:6.1.0-dev` và `superset run`; cần nghiệm thu/chuẩn hóa deployment riêng trước khi đưa BI vào production.
 
 ```powershell
-$BI = @('--env-file', 'bi/superset_isolated/.env', '-f', 'bi/superset_isolated/docker-compose.yml')
-.\.venv312\Scripts\python.exe -c "from pathlib import Path; import secrets; p=Path('bi/superset_isolated/.env'); print('Giữ nguyên cấu hình BI' if p.exists() else (p.write_text('SUPERSET_SECRET_KEY='+secrets.token_hex(32)+'\n',encoding='utf-8') and 'Đã tạo cấu hình BI'))"
-docker compose @BI up -d
-docker compose @BI exec superset superset db upgrade
-docker compose @BI exec superset superset fab create-admin --username admin
-docker compose @BI exec superset superset init
+docker compose --env-file .env.market --profile bi up -d superset
+docker compose --env-file .env.market --profile bi exec superset superset db upgrade
+docker compose --env-file .env.market --profile bi exec superset superset fab create-admin --username admin
+docker compose --env-file .env.market --profile bi exec superset superset init
 .\.venv312\Scripts\python.exe -m scripts.publish_market_superset
 ```
 

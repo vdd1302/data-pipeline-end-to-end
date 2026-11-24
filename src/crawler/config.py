@@ -1,22 +1,5 @@
-"""Đọc, kiểm tra và chuyển crawl.yaml thành cấu hình runtime cho crawler.
-
-SỬA: load_config() giữ dict JSON-safe cho RawIngestion.start_run().
-load_runtime_config() chuyển cấu hình đã kiểm tra thành CrawlerConfig: thông số
-Selenium có kiểu rõ ràng, đường dẫn tuyệt đối và các task keyword/thành phố.
-Module không khởi chạy Chrome, tạo thư mục hoặc kết nối database khi load.
-
-Ví dụ cho crawler/entrypoint mới:
-    config = load_runtime_config()
-    options = config.selenium.build_chrome_options()
-    # webdriver.Chrome(options=options) do topcv.py khởi tạo khi bắt đầu crawl.
-    # driver.set_page_load_timeout(config.selenium.page_load_timeout_seconds)
-    # WebDriverWait(driver, config.selenium.explicit_wait_seconds)
-    # ingestion.start_run(config.snapshot)
-    # for task in config.tasks:
-    #     ingestion.start_task(run_id, task.position, task.location)
-"""
+"""Chuyển file YAML thành đối tượng CrawlerConfig"""
 from __future__ import annotations
-
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -74,24 +57,22 @@ class SeleniumConfig:
     challenge_grace_seconds: float = 0.0
 
     def build_chrome_options(self) -> Options:
-        """Tạo Options mới cho webdriver.Chrome(options=...), chưa mở browser.
-
-        SỬA: chuyển headless/profile sang Chrome Options ngay tại một chỗ.
-        Timeout/explicit wait/delay/retry do crawler áp dụng sau khi tạo driver;
-        chúng không phải tham số của ChromeOptions hoặc webdriver.Chrome().
+        """Tạo Options mới cho webdriver.Chrome(options=...), 
+           Hỗ trợ 3 kịch bản 
         """
         from selenium.webdriver.chrome.options import Options
-
         options = Options()
         options.page_load_strategy = "eager"  # Giữ cách tải trang của demo cũ.
 
-        # Remote debugging support: connects to genuine user Chrome instance (navigator.webdriver = false)
+        # Remote debugging support: Gắn selenium vào 1 chrome đang mở sẵn(navigator.webdriver = false)
         debugger_address = os.environ.get('TOPCV_CHROME_DEBUGGER_ADDRESS')
         if debugger_address:
             if debugger_address.strip() in ('1', 'true', 'True'):
                 debugger_address = '127.0.0.1:9222'
             options.add_experimental_option("debuggerAddress", debugger_address.strip())
             return options
+
+        # Chạy trong docker/ Airflow 
         in_container = os.environ.get('TOPCV_CONTAINER_BROWSER') == '1'
         display = os.environ.get('DISPLAY', '')
         x_socket = Path(f"/tmp/.X11-unix/X{display[1:].split('.')[0]}") if display.startswith(':') else None
@@ -102,10 +83,7 @@ class SeleniumConfig:
         options.add_argument(f"--user-data-dir={self.browser_profile_dir}")
         options.add_argument("--start-maximized")
         options.add_argument("--disable-notifications")
-        # Do not conceal browser automation or bypass source challenges.
-        # AccessChallenge is handled by stop-and-log at the crawler layer.
-        # Opt-in, container-only transport. No changes to local Windows Chrome.
-        # Headless plus stop-on-challenge is enforced by crawl.airflow.yaml.
+        # Chạy local windows: 
         if in_container:
             options.binary_location = os.environ.get('CHROME_BINARY') or os.environ.get('CHROME_BIN', '/usr/bin/chromium')
             options.add_argument('--disable-dev-shm-usage')
@@ -116,7 +94,7 @@ class SeleniumConfig:
 
 @dataclass(frozen=True, slots=True)
 class SearchTaskConfig:
-    """Một truy vấn UI; không tự suy đoán URL/bộ lọc số của TopCV."""
+    """Biểu diễn một truy vấn UI, bộ lọc: 1 vị trí x 1 thành phố"""
 
     position_id: str
     keyword: str
@@ -136,10 +114,6 @@ class SearchTaskConfig:
 @dataclass(frozen=True, slots=True)
 class CrawlerConfig:
     """Kết quả chuyển đổi YAML dành cho crawler và pipeline mới.
-
-    SỬA: section runtime chỉ đọc; list được đổi thành tuple. Chỉ snapshot trả
-    dict/list JSON-safe đúng YAML gốc để ghi Raw, không chứa Path/timezone.
-    Lọc task phục vụ lần chạy hiện tại không làm thay đổi snapshot phạm vi gốc.
     """
 
     config_path: Path
@@ -259,9 +233,6 @@ def resolve_project_path(path: str | Path) -> Path:
 
 def load_config(path: str | Path | None = None) -> dict:
     """Đọc/kiểm tra YAML và trả snapshot; crawler mới dùng load_runtime_config()."""
-    # SỬA: Raw dùng TOPCV_RAW_DATABASE_URL; YAML không cần raw_storage.database.
-    # Loader chung đã kiểm tra source, timezone, bảng Raw, JSON và public snapshot.
-    # Cả đường dẫn mặc định/relative đều tính từ project root, kể cả scheduler cwd khác.
     target = resolve_project_path(DEFAULT_CONFIG_PATH if path is None else path)
     cfg = _load_raw_config(target)
 
@@ -327,7 +298,6 @@ def load_config(path: str | Path | None = None) -> dict:
                 "checkpoint_enabled", "resume_after_failure", "auto_resume_after_access_block",
                 "deduplicate_within_run", "retain_search_matches", "preserve_observations_across_runs"):
         _boolean(crawl.get(key), "crawl." + key)
-    # SỬA: các hành vi này là hợp đồng cố định của Raw hiện tại, không phải
     # công tắc có thể tắt bằng YAML (unique observation/run và append history).
     for key in ("deduplicate_within_run", "retain_search_matches", "preserve_observations_across_runs"):
         if not crawl[key]:
@@ -364,7 +334,7 @@ def load_config(path: str | Path | None = None) -> dict:
     for key in ("on_verification_timeout", "on_access_denied", "on_unexpected_dialog"):
         _enum(selenium.get(key), "selenium." + key, STOP_ACTIONS)
 
-    # SỬA: giữ manual pause đã có trong YAML; không yêu cầu duy nhất stop_and_log.
+    
     # Trình duyệt phải hiện và thời gian chờ phải hữu hạn khi chọn xác minh thủ công.
     manual = selenium["on_challenge"] == "pause_for_manual_verification"
     # Giá trị manual nếu có vẫn phải hợp lệ, kể cả policy hiện tại là stop.
@@ -413,10 +383,6 @@ def load_config(path: str | Path | None = None) -> dict:
 
 def tasks(cfg: dict, position_id: str | None = None, location_id: str | None = None):
     """Plan position-outer/location-inner tasks; does not start a crawl.
-
-    SỬA: không hard-code 10 vị trí/2 thành phố và không đổi kế hoạch theo enabled.
-    Pipeline phải kiểm tra crawl.enabled trước khi thực thi. Mỗi task nhận bản
-    sao metadata để thay đổi runtime không làm đổi config_snapshot hoặc task khác.
     """
     positions, locations = _scope(_mapping(cfg, "config"))
     if position_id is not None:
@@ -433,7 +399,6 @@ def tasks(cfg: dict, position_id: str | None = None, location_id: str | None = N
 
 
 def _freeze(value):
-    """SỬA: không cho thay đổi gián tiếp list/dict bên trong runtime config."""
     if isinstance(value, dict):
         return MappingProxyType({key: _freeze(child) for key, child in value.items()})
     if isinstance(value, list):
@@ -446,11 +411,6 @@ def load_runtime_config(
     position_id: str | None = None, location_id: str | None = None,
 ) -> CrawlerConfig:
     """Đọc -> kiểm tra -> chuyển đổi cấu hình; chưa thực thi crawl.
-
-    SỬA: đây là đầu vào cho topcv.py/crawl_pipeline.py mới. Đường dẫn luôn
-    tính từ project root, không phụ thuộc cwd của scheduler hoặc vị trí YAML.
-    Không truyền toàn bộ SeleniumConfig bằng **kwargs vào crawler demo cũ:
-    constructor đó chưa nhận profile/explicit wait/retry/manual verification.
     """
     if path is None:
         environment_path = os.environ.get('M8_CRAWL_CONFIG')
@@ -483,7 +443,7 @@ def load_runtime_config(
         on_verification_timeout=values["on_verification_timeout"],
         on_access_denied=values["on_access_denied"], retry_on_challenge=values["retry_on_challenge"],
         on_unexpected_dialog=values["on_unexpected_dialog"],
-        # SỬA: policy stop có thể không khai báo thời gian chờ xác minh thủ công.
+        #  policy stop có thể không khai báo thời gian chờ xác minh thủ công.
         manual_verification_timeout_seconds=(
             float(values["manual_verification_timeout_seconds"])
             if "manual_verification_timeout_seconds" in values else None

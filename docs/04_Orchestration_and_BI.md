@@ -22,6 +22,6 @@ The `market-db` PostgreSQL is exposed only to localhost:55440; volumes persist m
 
 ## Superset
 
-`bi/superset_isolated/docker-compose.yml` defines an optional isolated Superset container (port 8090). Superset metadata requires its own private secret; its compose file is not the Airflow compose. The BI reader `market_reader` should have SELECT-only on `market_dw`. Use datasets/views in `market_dw`, not the historical `t4_dw` prototype or `topcv_test_a13` unless explicitly building a test dashboard.
+The root `docker-compose.yml` also defines an optional `superset` service (port 8090) under the `bi` profile, so it only starts with `docker compose --profile bi up -d superset`. Its metadata uses its own volume and the `SUPERSET_SECRET_KEY` from `.env.market`; its config is `config/superset_config.py`. The BI reader `market_reader` should have SELECT-only on `market_dw`. Use datasets/views in `market_dw`, not the historical `t4_dw` prototype or `topcv_test_a13` unless explicitly building a test dashboard.
 
 Metric acceptance must include exact dataset SQL, counts, time semantics, salary coverage, multi-location/skill joins, permissions and dashboard screenshot checks in the operator's runtime. The previous 13-chart receipt is historical evidence, not a test of this ZIP.

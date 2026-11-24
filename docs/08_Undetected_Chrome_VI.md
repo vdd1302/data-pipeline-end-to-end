@@ -81,7 +81,7 @@ Mỗi lần điều hướng mất thêm khoảng 8 giây so với trước.
    `config/crawl.airflow.yaml` chỉ thu listing; `--detail-first` bật thêm job detail. Có thể thêm
    `--max-navigations N` vào cùng biến này.
 2. Build lại image (requirements đã đổi) và khởi động lại stack:
-   `docker compose --env-file .env.market -f airflow/docker-compose.market.yml up -d --build`
+   `docker compose --env-file .env.market up -d --build`
 3. Unpause `topcv_scopes_recovery` (chạy phút :10 và :40) hoặc để `topcv_market_pipeline` chạy lúc 19:00.
 
 Trong container transport này cần Xvfb (`market-scheduler` đã chạy `Xvfb :99`); không có màn hình ảo thì nó

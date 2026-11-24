@@ -22,8 +22,8 @@ import unicodedata
 from uuid import uuid4
 
 from src.crawler.pipeline.discovery import _atomic_json, verified_route_for
-from src.crawler.pipeline.m5_calibration import candidate_for, with_timestamp, promote_route
-from src.crawler.pipeline.m5d_orchestrator import capture_scope, raw_action, plan_scopes, browser_run_lock
+from src.crawler.pipeline.route_calibration import candidate_for, with_timestamp, promote_route
+from src.crawler.pipeline.scope_orchestrator import capture_scope, raw_action, plan_scopes, browser_run_lock
 
 
 class BatchError(RuntimeError):
@@ -265,7 +265,7 @@ def _execute_full(cfg, task, route, kind, *, run_id, max_pages, max_jobs, run_pu
     # NO extra listing navigation: the calibrated first page is handed directly
     # to the multi-page M4b Raw writer and optional detail loop.
     from src.crawler.topcv import TopCVCrawler
-    from src.crawler.pipeline.m5_calibration import calibrate_browser
+    from src.crawler.pipeline.route_calibration import calibrate_browser
     from src.crawler.pipeline.live_pipeline import run_live_pipeline
     from src.raw_storage.ingestion import RawIngestion
     from src.crawler.parser import AccessChallenge

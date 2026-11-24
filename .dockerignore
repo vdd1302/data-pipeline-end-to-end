@@ -1,0 +1,18 @@
+# Build context là thư mục gốc: loại bỏ những thứ nặng hoặc chứa bí mật khỏi context gửi cho Docker.
+.git
+.venv
+.venv312
+venv
+browser_profile
+artifacts
+logs
+.backups
+scratch
+tests
+tools/chromedriver
+data
+**/__pycache__
+.env
+.env.*
+!.env.example
+!.env.market.example

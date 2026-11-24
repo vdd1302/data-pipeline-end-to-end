@@ -177,7 +177,7 @@ def main():
 
     if args.recreate:
         compose = ['docker', 'compose', '-p', compose_project(args.project), '--env-file', str(market_file),
-                   '-f', str(ROOT / 'airflow/docker-compose.market.yml')]
+                   '-f', str(ROOT / 'docker-compose.yml')]
         subprocess.run(compose + ['up', '-d', '--force-recreate', 'market-api', 'market-scheduler', 'market-dag-processor'],
                        check=True)
         print('Airflow services recreated with the new credentials.')

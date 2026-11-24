@@ -17,7 +17,7 @@ Cập nhật 12/11/2026. Tài liệu này thay thế các mô tả cũ trong `06
 
 1. **Trước 19:00, người crawl** (ngồi trước máy, giữ nhịp ≥ 15 phút giữa các phiên):
    ```powershell
-   .\scripts\run_visible_crawl.ps1 -MaxScopes 1 -MaxNavigations 6
+   .\crawl_uc.ps1 -MaxNavigations 6
    ```
    Host bị khóa (`ACCESS_DENIED`)? Chỉ mở lại khi bạn quyết định thử lại, một lần:
    ```powershell
@@ -48,14 +48,13 @@ C:\Users\Admin\venvs\topcv312\Scripts\python.exe -m scripts.run_market_pipeline 
 
 Sau khi mọi thứ chạy ổn, xóa hai file `*.pre-hardening-*` (chúng chứa mật khẩu cũ). Mật khẩu của chính `postgres` **không** bị đổi vì các DB khác trên máy chủ có thể đang dùng; hãy đổi riêng sau khi cập nhật các ứng dụng đó.
 
-Lưu ý: stack đang chạy có tên project `topcv-market-e2e`, khác tên mặc định trong file compose (`topcv-market`). Lệnh `docker compose` thủ công phải thêm `-p topcv-market-e2e`, nếu không sẽ tác động nhầm vào stack cũ.
+Lưu ý: file `docker-compose.yml` ở gốc dự án đặt `name: topcv-market-e2e`, trùng tên stack đang chạy, nên lệnh `docker compose` chạy ở thư mục gốc không cần `-p`. Đổi tên này sẽ tạo volume mới, rỗng.
 
 Lưu ý sau khi chuyển role: `initialize` và `scripts/complete_fresh_reset.py` cần quyền chủ sở hữu (DDL/DELETE) nên phải chạy bằng URL admin, không phải role runtime.
 
 ## 4. Sao lưu và khôi phục
 
 * Sao lưu thủ công: `python -m scripts.backup_databases` (Raw chỉ schema `raw`, Warehouse đầy đủ, metadata Airflow). Mỗi bản được kiểm tra bằng `pg_restore --list`; giữ 7 bản mới nhất trong `.backups\scheduled\`.
-* Đăng ký tự động hằng ngày lúc 18:30: `.\scripts\register_backup_task.ps1` (xóa bằng `-Remove`).
 * `pg_dump` phải **không cũ hơn** máy chủ (máy chủ là PostgreSQL 18): script tự chọn bản trong `C:\Program Files\PostgreSQL\18\bin`.
 * Khôi phục thử (đã kiểm chứng trên Postgres tạm: số dòng khớp 24/451/5 ở Raw, 6/6 ở Warehouse):
   ```powershell
@@ -68,7 +67,7 @@ Lưu ý sau khi chuyển role: `initialize` và `scripts/complete_fresh_reset.py
 
 - [ ] `health` trước khi bắt đầu; ghi lại `host_state`.
 - [ ] (Tùy chọn, nên làm trước) Mục 3: tăng cường bảo mật, rồi `health` lại.
-- [ ] `review-host` nếu host đang khóa, rồi `run_visible_crawl.ps1` vài phiên ngắn cách nhau ≥ 15 phút.
+- [ ] `review-host` nếu host đang khóa, rồi `crawl_uc.ps1` vài phiên ngắn cách nhau ≥ 15 phút.
 - [ ] Ghi lại số `details_committed` và `listings_committed` của từng phiên.
 - [ ] 19:00: xem Airflow `topcv_market_pipeline` có run `scheduled` mới; 7 task `success` (trừ `crawl_scopes` = `skipped`).
 - [ ] `health` sau 19:00: `healthy: true`, không có `STALE_DATA` hay `DASHBOARD_DATA_STALE`.

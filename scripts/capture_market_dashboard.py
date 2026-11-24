@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-SUPERSET = 'topcv-a61d-superset-isolated-superset-1'
+SUPERSET = 'topcv-superset'
 BROWSER = 'topcv-market-e2e-market-scheduler-1'
 
 

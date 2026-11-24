@@ -28,7 +28,7 @@ def inspect(*, database=False):
             ast.parse(file.read_text(encoding='utf-8'), filename=str(file))
         except (SyntaxError, UnicodeError) as exc:
             errors.append({'module': str(file.relative_to(ROOT)), 'error': type(exc).__name__})
-    docker = yaml.safe_load((ROOT/'airflow/docker-compose.market.yml').read_text(encoding='utf-8'))
+    docker = yaml.safe_load((ROOT/'docker-compose.yml').read_text(encoding='utf-8'))
     for name, service in docker['services'].items():
         if name not in ('market-db','market-init','market-permissions') and not service.get('restart'):
             errors.append({'module': name, 'error': 'missing restart policy'})
