@@ -29,7 +29,8 @@ def publish(reader_url, *, validate=True):
         database.set_sqlalchemy_uri(reader_url)
         db.session.flush()
         datasets = {}
-        for name in ('collection_overview', 'coverage_freshness', 'observed_listings', 'published_jobs'):
+        for name in ('collection_overview', 'coverage_freshness', 'observed_listings', 'published_jobs',
+                     'active_listings', 'active_published_jobs'):
             dataset = db.session.query(SqlaTable).filter_by(database_id=database.id,
                 schema='market_dw', table_name=name).one_or_none()
             if dataset is None:
@@ -61,7 +62,11 @@ def publish(reader_url, *, validate=True):
                 'scopes_held':'Scope đang tạm dừng', 'coverage_complete':'Đã đủ phạm vi',
                 'scope_first_attempt_coverage':'Tỷ lệ scope đã thử (%)', 'scope_data_coverage':'Tỷ lệ scope có dữ liệu (%)',
                 'bi_freshness_minutes':'Phút từ DW refresh thành công', 'listing_captured_at':'Thời điểm chụp listing',
-                'listing_only':'Chưa có detail', 'normalized_position':'Vị trí chuẩn', 'observed_lifecycle_status':'Vòng đời được xác minh'}
+                'listing_only':'Chưa có detail', 'normalized_position':'Vị trí chuẩn', 'observed_lifecycle_status':'Vòng đời được xác minh',
+                'active_listing_jobs':'Tin listing đang hiển thị', 'active_jobs':'Tin đang tuyển có detail',
+                'active_salary_known_count':'Mẫu lương của tin đang tuyển',
+                'active_posted_date_verified_count':'Tin đang tuyển có ngày đăng',
+                'active_listing_only_fraction':'Tỷ lệ tin đang tuyển chưa có detail', 'expired_jobs':'Tin đã hết hạn'}
             for column in dataset.columns:
                 if column.column_name in labels:
                     column.verbose_name = labels[column.column_name]
@@ -72,18 +77,22 @@ def publish(reader_url, *, validate=True):
             return {'expressionType': 'SQL', 'sqlExpression': expression or 'SUM(' + column + ')',
                     'label': label or column, 'optionName': 'market_' + column}
 
+        # Dashboard shows the CURRENT sample ("tin đang tuyển": deadline not passed, listing
+        # seen in the last 7 days). Coverage/quality charts keep the full history.
         specs = [
-            ('Tin listing đã quan sát', 'collection_overview', 'big_number_total', [], [metric('observed_jobs')]),
-            ('Tin có detail đã qua DQ', 'collection_overview', 'big_number_total', [], [metric('unique_observed_postings')]),
-            ('Mẫu lương VND/tháng đã biết', 'collection_overview', 'big_number_total', [], [metric('salary_known_count')]),
-            ('Tin có ngày đăng xác minh', 'collection_overview', 'big_number_total', [], [metric('posted_date_verified_count')]),
-            ('Tỷ lệ listing chưa có detail', 'collection_overview', 'big_number_total', [],
-             [metric('listing_only_fraction', expression='AVG(listing_only_fraction)')]),
+            ('Tin listing đang hiển thị', 'collection_overview', 'big_number_total', [], [metric('active_listing_jobs')]),
+            ('Tin đang tuyển có detail', 'collection_overview', 'big_number_total', [], [metric('active_jobs')]),
+            ('Mẫu lương VND/tháng của tin đang tuyển', 'collection_overview', 'big_number_total', [],
+             [metric('active_salary_known_count')]),
+            ('Tin đang tuyển có ngày đăng', 'collection_overview', 'big_number_total', [],
+             [metric('active_posted_date_verified_count')]),
+            ('Tỷ lệ tin đang tuyển chưa có detail', 'collection_overview', 'big_number_total', [],
+             [metric('active_listing_only_fraction', expression='AVG(active_listing_only_fraction)')]),
             ('Record đang quarantine', 'collection_overview', 'big_number_total', [], [metric('quarantined_records')]),
-            ('Tin theo vị trí trong mẫu quan sát', 'observed_listings', 'echarts_timeseries_bar', ['normalized_position'],
-             [metric('source_job_id', 'Tin đã quan sát', 'COUNT(DISTINCT source_job_id)')]),
-            ('Tin theo thành phố trong mẫu quan sát', 'observed_listings', 'echarts_timeseries_bar', ['city'],
-             [metric('source_job_id', 'Tin đã quan sát', 'COUNT(DISTINCT source_job_id)')]),
+            ('Tin đang tuyển theo vị trí', 'active_listings', 'echarts_timeseries_bar', ['normalized_position'],
+             [metric('source_job_id', 'Tin đang tuyển', 'COUNT(DISTINCT source_job_id)')]),
+            ('Tin đang tuyển theo thành phố', 'active_listings', 'echarts_timeseries_bar', ['city'],
+             [metric('source_job_id', 'Tin đang tuyển', 'COUNT(DISTINCT source_job_id)')]),
             ('Chất lượng detail đã phát hành', 'published_jobs', 'table', ['record_level','cleaning_status'],
              [metric('raw_job_id', 'Quan sát detail', 'COUNT(*)')]),
             ('Độ phủ thực tế của batch', 'coverage_freshness', 'table',
@@ -92,20 +101,34 @@ def publish(reader_url, *, validate=True):
               'coverage_complete','scope_first_attempt_coverage','scope_data_coverage'], []),
             ('Độ mới dữ liệu đã xử lý', 'coverage_freshness', 'table',
              ['batch_date','latest_scope_capture','last_successful_refresh','bi_freshness_minutes'], []),
-            ('Listing đã quan sát, gồm tin chưa có detail', 'observed_listings', 'table',
+            ('Listing đang hiển thị, gồm tin chưa có detail', 'active_listings', 'table',
              ['job_title','normalized_position','company_name','city','salary_label','record_level',
               'listing_only','listing_captured_at','canonical_job_url'], []),
-            ('Detail đã qua DQ trong mẫu quan sát', 'published_jobs', 'table',
+            ('Detail của tin đang tuyển', 'active_published_jobs', 'table',
              ['job_title','position_id','salary_label','salary_status','experience_bucket','posted_date_label',
               'deadline_date_label','cleaning_status','record_level','observed_lifecycle_status',
               'snapshot_date','canonical_job_url'], []),
+            ('Tin đã hết hạn (không tính ở trên)', 'collection_overview', 'big_number_total', [],
+             [metric('expired_jobs')]),
         ]
+        # Renamed charts are updated in place (same chart id), not duplicated.
+        renamed = {'Tin listing đang hiển thị': 'Tin listing đã quan sát',
+                   'Tin đang tuyển có detail': 'Tin có detail đã qua DQ',
+                   'Mẫu lương VND/tháng của tin đang tuyển': 'Mẫu lương VND/tháng đã biết',
+                   'Tin đang tuyển có ngày đăng': 'Tin có ngày đăng xác minh',
+                   'Tỷ lệ tin đang tuyển chưa có detail': 'Tỷ lệ listing chưa có detail',
+                   'Tin đang tuyển theo vị trí': 'Tin theo vị trí trong mẫu quan sát',
+                   'Tin đang tuyển theo thành phố': 'Tin theo thành phố trong mẫu quan sát',
+                   'Listing đang hiển thị, gồm tin chưa có detail': 'Listing đã quan sát, gồm tin chưa có detail',
+                   'Detail của tin đang tuyển': 'Detail đã qua DQ trong mẫu quan sát'}
         charts = []
         contexts = []
         for title, dataset_name, viz_type, columns, metrics in specs:
             dataset = datasets[dataset_name]
             name = 'Market | ' + title
             chart = db.session.query(Slice).filter_by(slice_name=name).one_or_none()
+            if chart is None and title in renamed:
+                chart = db.session.query(Slice).filter_by(slice_name='Market | ' + renamed[title]).one_or_none()
             if chart is None:
                 chart = Slice(slice_name=name, owners=[admin])
                 db.session.add(chart)
@@ -120,7 +143,8 @@ def publish(reader_url, *, validate=True):
                     'page_length': 20, 'include_search': True, 'table_timestamp_format': '%Y-%m-%d'}
             if viz_type == 'big_number_total':
                 form['metric'] = metrics[0]
-                if dataset_name == 'collection_overview' and metrics[0]['label'] == 'listing_only_fraction':
+                if dataset_name == 'collection_overview' and metrics[0]['label'] in ('listing_only_fraction',
+                                                                                     'active_listing_only_fraction'):
                     form['number_format'] = '.1%'
             if viz_type == 'echarts_timeseries_bar':
                 # The category already sits on x_axis; repeating it in groupby makes the
@@ -154,8 +178,9 @@ def publish(reader_url, *, validate=True):
         if dashboard is None:
             dashboard = Dashboard(slug='topcv-market', owners=[admin])
             db.session.add(dashboard)
-        dashboard.dashboard_title = 'TopCV · Mẫu tin IT đã quan sát · Coverage có thể thiếu'
-        dashboard.description = ('Dữ liệu quan sát từng phần, không phải tổng việc làm toàn thị trường. '
+        dashboard.dashboard_title = 'TopCV · Tin IT đang tuyển (mẫu quan sát) · Coverage có thể thiếu'
+        dashboard.description = ('Tin đang tuyển = chưa quá hạn ứng tuyển; listing = xuất hiện trong 7 ngày gần nhất. '
+            'Dữ liệu quan sát từng phần, không phải tổng việc làm toàn thị trường. '
             'Listing chưa có detail vẫn được thống kê riêng; detail chỉ công bố khi DQ pass. '
             'Theo dõi coverage, freshness, quarantine và nguồn bị chặn độc lập. '
             'Không suy ra job mới/đóng hoặc tăng giảm cầu thị trường khi coverage chưa đủ; lifecycle hiển thị UNKNOWN.')

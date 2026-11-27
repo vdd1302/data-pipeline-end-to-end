@@ -1,7 +1,9 @@
 """TopCV Salary Normalization V1.
 
-Policy: VND/month only for DW salary numeric measures. No foreign FX guessing.
-The raw salary string is never overwritten.
+Policy: VND/month only for DW salary numeric measures.
+USD amounts are converted with ONE fixed, documented rate (USD_TO_VND) and the
+row is flagged USD_CONVERTED_FLAG so the conversion stays traceable; the raw
+salary string (e.g. "600 - 1,000 USD") is never overwritten.
 """
 from __future__ import annotations
 
@@ -48,6 +50,12 @@ _MULTIPLIERS = {
     "dong": 1,
     "d": 1,
 }
+
+
+# Fixed analysis rate agreed for this project (not a live FX quote).
+# Changing it changes DW measures: update the flag, tests and backfill together.
+USD_TO_VND = 26_000
+USD_CONVERTED_FLAG = f"salary_converted_from_usd_at_{USD_TO_VND}"
 
 
 def _number(value: str) -> Decimal:
@@ -105,7 +113,9 @@ def normalize_salary(salary_raw: str | None) -> SalaryResult:
     ):
         currency = "VND"
 
-    if unit_usd:
+    # USD is converted only when every amount is a plain USD number for a month:
+    # mixed VND units ("20 triệu hoặc 1000 USD") or another period stay unconverted.
+    if unit_usd and (units or explicit_period not in (None, "month")):
         return SalaryResult(
             salary_currency="USD",
             salary_period=explicit_period,
@@ -113,8 +123,12 @@ def normalize_salary(salary_raw: str | None) -> SalaryResult:
             salary_negotiable_flag=negotiated,
             quality_flags=["foreign_currency_requires_fx_policy"],
         )
+    if unit_usd:
+        flags.append(USD_CONVERTED_FLAG)
+    # A USD string that still fails to parse below is reported as USD, not VND.
+    failed_currency = "USD" if unit_usd else "VND"
 
-    if currency != "VND":
+    if not unit_usd and currency != "VND":
         return SalaryResult(
             salary_period=explicit_period,
             salary_disclosed_flag=True,
@@ -134,6 +148,10 @@ def normalize_salary(salary_raw: str | None) -> SalaryResult:
 
     unit_multipliers = {_MULTIPLIERS[u] for u in units}
     fallback_multiplier = next(iter(unit_multipliers)) if len(unit_multipliers) == 1 else None
+    if unit_usd:
+        fallback_multiplier = USD_TO_VND  # every amount is a plain USD number here
+    # Flags for a result that carries no converted amount.
+    unconverted = [flag for flag in flags if flag != USD_CONVERTED_FLAG]
     values: list[int] = []
 
     try:
@@ -148,33 +166,33 @@ def normalize_salary(salary_raw: str | None) -> SalaryResult:
             values.append(int(number))
     except (InvalidOperation, ValueError):
         return SalaryResult(
-            salary_currency="VND", salary_period="month",
+            salary_currency=failed_currency, salary_period="month",
             salary_disclosed_flag=True, salary_negotiable_flag=negotiated,
-            quality_flags=flags + ["salary_amount_ambiguous"],
+            quality_flags=unconverted + ["salary_amount_ambiguous"],
         )
 
     # Don't interpret unrelated numbers as salary values.
     if len(values) > 2:
         return SalaryResult(
-            salary_currency="VND", salary_period="month",
+            salary_currency=failed_currency, salary_period="month",
             salary_disclosed_flag=True, salary_negotiable_flag=negotiated,
-            quality_flags=flags + ["salary_format_ambiguous"],
+            quality_flags=unconverted + ["salary_format_ambiguous"],
         )
 
     if len(values) == 2:
         between = text[matches[0].end():matches[1].start()]
         if not re.search(r"-|–|—|\bden\b|\bto\b", between):
             return SalaryResult(
-                salary_currency="VND", salary_period="month",
+                salary_currency=failed_currency, salary_period="month",
                 salary_disclosed_flag=True, salary_negotiable_flag=negotiated,
-                quality_flags=flags + ["salary_format_ambiguous"],
+                quality_flags=unconverted + ["salary_format_ambiguous"],
             )
         minimum, maximum = values
         if minimum > maximum:
             return SalaryResult(
-                salary_currency="VND", salary_period="month",
+                salary_currency=failed_currency, salary_period="month",
                 salary_disclosed_flag=True, salary_negotiable_flag=negotiated,
-                quality_flags=flags + ["salary_inverted_range"],
+                quality_flags=unconverted + ["salary_inverted_range"],
             )
     else:
         value = values[0]

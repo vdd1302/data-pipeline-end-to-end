@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS market_ops.crawl_scope_queue (
     scope_order INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN
        ('pending','listing_in_progress','detail_in_progress','partial_ready','retry_pending',
-        'complete','exhausted','needs_review','blocked_by_host')),
+        'complete','exhausted','needs_review','blocked_by_host','superseded')),
     work_remaining BOOLEAN NOT NULL DEFAULT true,
     listing_complete BOOLEAN NOT NULL DEFAULT false,
     listing_cursor INTEGER NOT NULL DEFAULT 0 CHECK(listing_cursor>=0),
@@ -63,7 +63,8 @@ CREATE TABLE IF NOT EXISTS market_ops.crawl_job_queue (
     batch_id UUID NOT NULL REFERENCES market_ops.crawl_batches(batch_id),
     source_job_id TEXT NOT NULL CHECK(source_job_id ~ '^[0-9]+$'),
     status TEXT NOT NULL DEFAULT 'detail_pending' CHECK(status IN
-       ('detail_pending','detail_retry','detail_ok','detail_partial','not_found','quarantined','skipped_with_reason')),
+       ('detail_pending','detail_retry','detail_ok','detail_partial','not_found','quarantined','skipped_with_reason',
+        'detail_reused','superseded')),
     attempt_count INTEGER NOT NULL DEFAULT 0,
     recoverable_failures INTEGER NOT NULL DEFAULT 0,
     last_error_class TEXT NOT NULL DEFAULT '',
@@ -77,6 +78,30 @@ CREATE TABLE IF NOT EXISTS market_ops.crawl_job_queue (
     PRIMARY KEY(batch_id,source_job_id)
 );
 CREATE INDEX IF NOT EXISTS crawl_job_queue_due ON market_ops.crawl_job_queue(batch_id,status,next_eligible_at);
+-- Cross-day reuse looks up the latest real detail of one job across batches.
+CREATE INDEX IF NOT EXISTS crawl_job_queue_by_job ON market_ops.crawl_job_queue(source_job_id,status,capture_at);
+
+-- 2026-11-27: 'detail_reused' (unchanged job, detail taken from an earlier batch) and
+-- 'superseded' (leftover of a batch replaced by a newer one). Tables created before
+-- this date keep their old CHECK, so widen it once; re-running is a no-op.
+DO $$ BEGIN
+    IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conname='crawl_job_queue_status_check'
+                  AND conrelid='market_ops.crawl_job_queue'::regclass
+                  AND pg_get_constraintdef(oid) LIKE '%detail_reused%') THEN
+        ALTER TABLE market_ops.crawl_job_queue DROP CONSTRAINT IF EXISTS crawl_job_queue_status_check;
+        ALTER TABLE market_ops.crawl_job_queue ADD CONSTRAINT crawl_job_queue_status_check CHECK(status IN
+           ('detail_pending','detail_retry','detail_ok','detail_partial','not_found','quarantined','skipped_with_reason',
+            'detail_reused','superseded'));
+    END IF;
+    IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conname='crawl_scope_queue_status_check'
+                  AND conrelid='market_ops.crawl_scope_queue'::regclass
+                  AND pg_get_constraintdef(oid) LIKE '%superseded%') THEN
+        ALTER TABLE market_ops.crawl_scope_queue DROP CONSTRAINT IF EXISTS crawl_scope_queue_status_check;
+        ALTER TABLE market_ops.crawl_scope_queue ADD CONSTRAINT crawl_scope_queue_status_check CHECK(status IN
+           ('pending','listing_in_progress','detail_in_progress','partial_ready','retry_pending',
+            'complete','exhausted','needs_review','blocked_by_host','superseded'));
+    END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS market_ops.crawl_job_scopes (
     batch_id UUID NOT NULL,
     source_job_id TEXT NOT NULL,

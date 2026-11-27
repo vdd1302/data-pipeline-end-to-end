@@ -137,6 +137,46 @@ CREATE OR REPLACE VIEW market_dw.latest_published_jobs AS
 SELECT DISTINCT ON(posting_natural_key) * FROM market_dw.published_jobs
 ORDER BY posting_natural_key,scraped_at DESC,raw_job_id DESC;
 
+-- "Tin đang tuyển" (2026-11-27): the dashboard shows the current market sample,
+-- not every posting ever observed. Expiry uses the application deadline (the one
+-- reliable date TopCV publishes) in Vietnam time; an unknown deadline (-1) counts
+-- as active. History stays in the base views; nothing is deleted.
+CREATE OR REPLACE VIEW market_dw.active_published_jobs AS
+SELECT * FROM market_dw.latest_published_jobs
+WHERE deadline_date_key=-1
+   OR deadline_date_key>=to_char((now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date,'YYYYMMDD')::int;
+
+-- A listing is active when it was on a listing page in the last 7 days and its
+-- detail (if any) is not past the deadline. With cross-day detail reuse a detail
+-- is not re-captured every day, so listing_only here means "no detail at all yet"
+-- (the base view compares the same snapshot date only).
+CREATE OR REPLACE VIEW market_dw.active_listings AS
+SELECT l.discovery_id,l.batch_id,l.source_job_id,l.canonical_job_url,l.position_id,l.location_id,
+    l.snapshot_date,l.listing_captured_at,l.original_discovered_at,l.source_page_number,l.job_title,
+    l.normalized_position,l.company_name,l.city,l.salary_label,l.record_level,
+    NOT EXISTS(SELECT 1 FROM market_dw.fct_job_snapshot f WHERE f.source_job_id=l.source_job_id) AS listing_only
+FROM market_dw.observed_listings l
+WHERE l.snapshot_date>=(now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date-7
+  AND NOT EXISTS(SELECT 1 FROM market_dw.latest_published_jobs j
+      WHERE j.source_job_id=l.source_job_id AND j.deadline_date_key<>-1
+        AND j.deadline_date_key<to_char((now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date,'YYYYMMDD')::int);
+
+-- Same "đang tuyển" rule for the main analytics dashboard ("TopCV IT Jobs – Market"),
+-- whose Superset datasets read latest_jobs / top_skills.
+CREATE OR REPLACE VIEW market_dw.active_latest_jobs AS
+SELECT * FROM market_dw.latest_jobs
+WHERE deadline_date_key=-1
+   OR deadline_date_key>=to_char((now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date,'YYYYMMDD')::int;
+
+CREATE OR REPLACE VIEW market_dw.active_top_skills AS
+SELECT d.skill_name,count(*) AS job_count
+FROM market_dw.active_latest_jobs j
+JOIN market_dw.bridge_job_skill b ON b.posting_natural_key=j.posting_natural_key AND b.crawl_run_id=j.crawl_run_id
+JOIN market_dw.dim_skill d USING(skill_key)
+WHERE d.is_known
+GROUP BY d.skill_name;
+
+-- New columns are appended at the end so CREATE OR REPLACE keeps existing readers intact.
 CREATE OR REPLACE VIEW market_dw.collection_overview AS
 SELECT (SELECT count(DISTINCT source_job_id) FROM market_dw.observed_listings) AS observed_jobs,
     (SELECT count(*) FROM market_dw.latest_published_jobs) AS unique_observed_postings,
@@ -150,11 +190,19 @@ SELECT (SELECT count(DISTINCT source_job_id) FROM market_dw.observed_listings) A
     (SELECT max(scraped_at) FROM market_dw.published_jobs) AS latest_detail_capture,
     (SELECT last_successful_refresh FROM market_ops.publication_state WHERE id=1) AS last_successful_refresh,
     (SELECT count(*) FROM market_ops.raw_quarantine WHERE status='OPEN') AS quarantined_records,
-    'Observed postings; coverage may be partial'::text AS observation_scope_label;
+    'Observed postings; coverage may be partial'::text AS observation_scope_label,
+    (SELECT count(DISTINCT source_job_id) FROM market_dw.active_listings) AS active_listing_jobs,
+    (SELECT count(*) FROM market_dw.active_published_jobs) AS active_jobs,
+    (SELECT count(*) FROM market_dw.active_published_jobs WHERE salary_midpoint_known) AS active_salary_known_count,
+    (SELECT count(*) FROM market_dw.active_published_jobs WHERE posted_date_key<>-1 AND is_temporal_eligible) AS active_posted_date_verified_count,
+    (SELECT 1.0*count(*) FILTER(WHERE listing_only)/NULLIF(count(*),0) FROM market_dw.active_listings) AS active_listing_only_fraction,
+    (SELECT count(*) FROM market_dw.latest_published_jobs)-(SELECT count(*) FROM market_dw.active_published_jobs) AS expired_jobs;
 
 DO $$ BEGIN
     IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='market_reader') THEN
         GRANT SELECT ON market_dw.observed_listings,market_dw.coverage_freshness,
-            market_dw.published_jobs,market_dw.latest_published_jobs,market_dw.collection_overview TO market_reader;
+            market_dw.published_jobs,market_dw.latest_published_jobs,market_dw.collection_overview,
+            market_dw.active_published_jobs,market_dw.active_listings,
+            market_dw.active_latest_jobs,market_dw.active_top_skills TO market_reader;
     END IF;
 END $$;

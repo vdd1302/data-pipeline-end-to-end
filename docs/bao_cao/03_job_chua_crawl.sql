@@ -13,8 +13,10 @@ ORDER BY batch_date DESC
 LIMIT 3;
 
 -- 1.2 Tình trạng job trong batch mới nhất
---     detail_pending + detail_retry = CHƯA crawl detail (crawl_uc.ps1 sẽ lấy tiếp)
---     detail_ok = đã crawl xong
+--     detail_pending + detail_retry = CHƯA crawl detail (crawl_uc.ps1 -DetailOnly sẽ lấy tiếp)
+--     detail_ok      = đã crawl xong trong batch này
+--     detail_reused  = tin đã có detail từ ngày trước và thẻ listing không đổi -> KHÔNG crawl lại
+--     superseded     = (chỉ ở batch cũ) phần tồn đã được batch mới hơn thay thế
 SELECT q.status, count(*) AS so_job
 FROM market_ops.crawl_job_queue q
 WHERE q.batch_id = (SELECT batch_id FROM market_ops.crawl_batches ORDER BY batch_date DESC LIMIT 1)
@@ -24,6 +26,7 @@ ORDER BY so_job DESC;
 -- 1.3 Con số tổng: còn bao nhiêu job chưa crawl trong batch mới nhất
 SELECT count(*) FILTER (WHERE status IN ('detail_pending','detail_retry')) AS chua_crawl,
        count(*) FILTER (WHERE status = 'detail_ok')                         AS da_crawl,
+       count(*) FILTER (WHERE status = 'detail_reused')                     AS dung_lai_detail_cu,
        count(*)                                                             AS tong_job_listing
 FROM market_ops.crawl_job_queue
 WHERE batch_id = (SELECT batch_id FROM market_ops.crawl_batches ORDER BY batch_date DESC LIMIT 1);

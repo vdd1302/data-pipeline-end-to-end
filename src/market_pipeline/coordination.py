@@ -36,6 +36,7 @@ def create_daily_batch(target, cfg, batch_date=None, now=None):
                                (batch_date,)).fetchone()
         if batch['expected_scopes'] != len(cfg.tasks):
             raise ValueError('Existing immutable batch has a different scope catalog')
+        supersede_older_batches(target, batch['batch_date'], now)
         for order, task in enumerate(cfg.tasks):
             target.execute('''INSERT INTO market_ops.crawl_scope_queue
                 (batch_id,position_id,location_id,keyword,location_label,scope_order)
@@ -49,16 +50,53 @@ def create_daily_batch(target, cfg, batch_date=None, now=None):
     return dict(batch)
 
 
-def select_batch(target, batch_id=None, now=None):
+def supersede_older_batches(target, batch_date, now=None):
+    """Close the leftovers of batches older than `batch_date` (idempotent).
+
+    Today's listing replaces yesterday's: a job still posted is listed again and,
+    if it never got a detail, is queued again in the new batch. Waiting jobs and
+    unfinished scopes of older batches are therefore 'superseded', not crawled.
+    A scope leased by a running worker is left alone; select_batch only serves the
+    newest batch anyway.
+    """
+    now = utc_now(now)
+    jobs = target.execute('''UPDATE market_ops.crawl_job_queue q SET status='superseded',
+        last_error_class='newer_batch',updated_at=now()
+        FROM market_ops.crawl_batches b WHERE b.batch_id=q.batch_id AND b.batch_date<%s
+          AND q.status IN ('detail_pending','detail_retry')''',(batch_date,)).rowcount
+    scopes = target.execute('''UPDATE market_ops.crawl_scope_queue s SET status='superseded',
+        work_remaining=false,last_error_class='newer_batch',updated_at=now()
+        FROM market_ops.crawl_batches b WHERE b.batch_id=s.batch_id AND b.batch_date<%s
+          AND s.work_remaining AND (s.lease_owner IS NULL OR s.lease_expires_at<=%s)''',
+        (batch_date,now)).rowcount
+    target.execute('''UPDATE market_ops.crawl_batches SET status='PARTIAL',updated_at=now()
+        WHERE batch_date<%s AND status='OPEN' ''',(batch_date,))
+    return {'jobs_superseded':jobs,'scopes_superseded':scopes}
+
+
+def select_batch(target, batch_id=None, now=None, *, priority='default'):
+    if priority not in _SCOPE_PRIORITY_MODES:
+        raise ValueError(f'Invalid scope priority mode: {priority}')
     if batch_id is not None:
         return target.execute('SELECT * FROM market_ops.crawl_batches WHERE batch_id=%s',
                               (UUID(str(batch_id)),)).fetchone()
-    return target.execute('''SELECT b.* FROM market_ops.crawl_batches b
-        WHERE EXISTS(SELECT 1 FROM market_ops.crawl_scope_queue q
+    now = utc_now(now)
+    # Detail modes may also pick the newest batch when its only work left is
+    # detail of scopes that a listing-only (Airflow) run already closed.
+    reclaim, params = '', (now, now)
+    if priority in _DETAIL_PRIORITIES:
+        reclaim = f'''
+          OR EXISTS(SELECT 1 FROM market_ops.crawl_scope_queue s
+            WHERE s.batch_id=b.batch_id AND {_RECLAIMABLE_COMPLETE_SCOPE}
+              AND (s.lease_owner IS NULL OR s.lease_expires_at<=%s))'''
+        params = (now, now, now, now)
+    # Only the newest batch is served: older batches are superseded by its listing.
+    return target.execute(f'''SELECT b.* FROM market_ops.crawl_batches b
+        WHERE b.batch_id={_NEWEST_BATCH} AND (EXISTS(SELECT 1 FROM market_ops.crawl_scope_queue q
           WHERE q.batch_id=b.batch_id AND q.work_remaining AND q.next_eligible_at<=%s
             AND (q.lease_owner IS NULL OR q.lease_expires_at<=%s)
-            AND q.status IN ('pending','listing_in_progress','detail_in_progress','partial_ready','retry_pending','blocked_by_host'))
-        ORDER BY b.batch_date,b.created_at LIMIT 1''',(utc_now(now),utc_now(now))).fetchone()
+            AND q.status IN ('pending','listing_in_progress','detail_in_progress','partial_ready','retry_pending','blocked_by_host')){reclaim})
+        LIMIT 1''',params).fetchone()
 
 
 def host_gate(target, now=None, refresh=False):
@@ -138,6 +176,7 @@ def set_host_available(target, review_reference):
 
 
 _SCOPE_PRIORITY_MODES = frozenset({'default', 'detail_first', 'detail_only'})
+_DETAIL_PRIORITIES = frozenset({'detail_first', 'detail_only'})
 _DUE_DETAIL_EXISTS = '''EXISTS(
     SELECT 1 FROM market_ops.crawl_job_queue q
     JOIN market_ops.crawl_job_scopes l USING(batch_id,source_job_id)
@@ -145,6 +184,13 @@ _DUE_DETAIL_EXISTS = '''EXISTS(
       AND l.location_id=s.location_id
       AND q.status IN ('detail_pending','detail_retry')
       AND q.next_eligible_at<=%s)'''
+_NEWEST_BATCH = '(SELECT batch_id FROM market_ops.crawl_batches ORDER BY batch_date DESC,created_at DESC LIMIT 1)'
+# A listing-only run marks a scope 'complete' (work_remaining=false) once its
+# pages are captured, although its jobs still wait for detail. Only the detail
+# modes may reclaim such a scope, and only in the newest batch: older batches
+# are superseded by today's listing. One %s (now).
+_RECLAIMABLE_COMPLETE_SCOPE = (f"s.status='complete' AND s.batch_id={_NEWEST_BATCH} "
+                               f"AND {_DUE_DETAIL_EXISTS}")
 
 
 def claim_scope(target, batch_id, owner, now=None, lease_seconds=180, *, priority='default'):
@@ -155,23 +201,25 @@ def claim_scope(target, batch_id, owner, now=None, lease_seconds=180, *, priorit
         # A dead lease becomes eligible; its committed page/job cursors survive.
         if priority == 'detail_first':
             sql = f'''SELECT * FROM market_ops.crawl_scope_queue s
-                WHERE s.batch_id=%s AND s.work_remaining AND s.status=ANY(%s)
+                WHERE s.batch_id=%s
+                  AND ((s.work_remaining AND s.status=ANY(%s)) OR ({_RECLAIMABLE_COMPLETE_SCOPE}))
                   AND s.next_eligible_at<=%s AND (s.lease_owner IS NULL OR s.lease_expires_at<=%s)
                 ORDER BY CASE WHEN {_DUE_DETAIL_EXISTS} THEN 0
                               WHEN s.first_attempt_at IS NULL THEN 1
                               WHEN s.status='retry_pending' THEN 3 ELSE 2 END,
                          s.last_served_at ASC NULLS FIRST,s.created_at,s.scope_order,s.position_id,s.location_id
                 FOR UPDATE SKIP LOCKED LIMIT 1'''
-            params = (batch_id, list(ACTIVE_STATES), now, now, now)
+            params = (batch_id, list(ACTIVE_STATES), now, now, now, now)
         elif priority == 'detail_only':
             sql = f'''SELECT * FROM market_ops.crawl_scope_queue s
-                WHERE s.batch_id=%s AND s.work_remaining AND s.status=ANY(%s)
+                WHERE s.batch_id=%s
+                  AND ((s.work_remaining AND s.status=ANY(%s)) OR ({_RECLAIMABLE_COMPLETE_SCOPE}))
                   AND s.next_eligible_at<=%s AND (s.lease_owner IS NULL OR s.lease_expires_at<=%s)
                   AND {_DUE_DETAIL_EXISTS}
                 ORDER BY CASE WHEN s.status='retry_pending' THEN 2 ELSE 1 END,
                          s.last_served_at ASC NULLS FIRST,s.created_at,s.scope_order,s.position_id,s.location_id
                 FOR UPDATE SKIP LOCKED LIMIT 1'''
-            params = (batch_id, list(ACTIVE_STATES), now, now, now)
+            params = (batch_id, list(ACTIVE_STATES), now, now, now, now)
         else:
             sql = '''SELECT * FROM market_ops.crawl_scope_queue
                 WHERE batch_id=%s AND work_remaining AND status=ANY(%s)
@@ -253,7 +301,9 @@ def read_batch_summary(target, batch_id=None):
         count(*) FILTER(WHERE status IN ('detail_pending','detail_retry')) AS pending,
         count(*) FILTER(WHERE status='not_found') AS not_found,
         count(*) FILTER(WHERE status='quarantined') AS quarantined,
-        count(*) FILTER(WHERE status='skipped_with_reason') AS skipped_with_reason
+        count(*) FILTER(WHERE status='skipped_with_reason') AS skipped_with_reason,
+        count(*) FILTER(WHERE status='detail_reused') AS detail_reused,
+        count(*) FILTER(WHERE status='superseded') AS superseded
         FROM market_ops.crawl_job_queue WHERE batch_id=%s''',(batch['batch_id'],)).fetchone()
     work = any(row['work_remaining'] for row in scopes)
     return {'batch_id':batch['batch_id'],'batch_date':batch['batch_date'],'expected_scopes':expected,
@@ -269,7 +319,7 @@ def read_batch_summary(target, batch_id=None):
         'unattempted_due_to_host_denial':expected-first_attempts if not gate['allowed'] else 0,
         'listing_pages_committed':sum(row['listing_pages_committed'] for row in scopes),
         'details_committed':sum(row['details_committed'] for row in scopes),
-        'jobs':dict(jobs),'jobs_saved':jobs['detail_ok']+jobs['detail_partial'],
+        'jobs':dict(jobs),'jobs_saved':jobs['detail_ok']+jobs['detail_partial']+jobs['detail_reused'],
         'jobs_skipped':jobs['not_found']+jobs['quarantined']+jobs['skipped_with_reason'],
         'host_state':gate['host_state'],'host_gate':gate,'scopes':scopes,
         'status':'SOURCE_BLOCKED' if not gate['allowed'] else 'COMPLETE' if not work else 'IN_PROGRESS'}

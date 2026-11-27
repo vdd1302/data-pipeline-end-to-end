@@ -1,8 +1,5 @@
 -- =====================================================================
 -- PHẦN B — DỮ LIỆU ĐÃ LÀM SẠCH TRONG DATA WAREHOUSE
--- Database: topcv_data_warehouse (PostgreSQL local, cổng 5432)
--- Luồng: staging (45 cột đã làm sạch) -> market_dw (1 fact + 7 dim + 2 bridge) -> view cho Superset
--- Chạy:  psql -h 127.0.0.1 -p 5432 -U topcv_local_pipeline -d topcv_data_warehouse -f docs/bao_cao/02_kiem_tra_dw.sql
 -- =====================================================================
 
 -- B1. Số dòng các bảng staging + star schema

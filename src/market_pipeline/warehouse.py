@@ -502,6 +502,16 @@ def _write_accounting(target, row, disposition, *, reason='', cleaned=None):
          row.get('record_level') or 'detail_partial',row.get('content_hash'),reason))
 
 
+def clean_detail(row):
+    """Raw detail row -> cleaned staging dict, exactly as the refresh does it."""
+    cleaned = map_raw_observation(row,cleaning_version=ETL_VERSION)
+    if row.get('record_level')=='detail_partial':
+        cleaned['quality_flags'] = list(dict.fromkeys([*cleaned['quality_flags'],'detail_partial']))
+        if cleaned['cleaning_status']=='success':
+            cleaned['cleaning_status']='partial'
+    return cleaned
+
+
 def _process_detail(target, row, counts):
     counts['selected'] += 1
     if not row['etl_eligible']:
@@ -509,11 +519,7 @@ def _process_detail(target, row, counts):
         counts['excluded'] += 1
         return
     try:
-        cleaned = map_raw_observation(row,cleaning_version=ETL_VERSION)
-        if row.get('record_level')=='detail_partial':
-            cleaned['quality_flags'] = list(dict.fromkeys([*cleaned['quality_flags'],'detail_partial']))
-            if cleaned['cleaning_status']=='success':
-                cleaned['cleaning_status']='partial'
+        cleaned = clean_detail(row)
         fact_record(cleaned,salary_raw=row['raw_payload'].get('salary_raw'))
     except (ValueError,TypeError,KeyError) as exc:
         _write_accounting(target,row,'QUARANTINED',reason='mapping_contract_error')

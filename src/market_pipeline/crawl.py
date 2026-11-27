@@ -532,7 +532,13 @@ def run_queue(target, *, cfg=None, max_scopes=20, create_batch=False, batch_id=N
         return {'status':'already_running','source_status':'NO_NEW_DATA','attempted':0,
                 'snapshot_date':now.astimezone(cfg.timezone).date(),'batch_id':batch_id}
     try:
-        batch = C.select_batch(target,batch_id,now=now)
+        # A worker that was still enqueueing an older batch while the daily batch was
+        # created leaves pending jobs behind; close them whenever any worker starts.
+        newest = target.execute('SELECT batch_date FROM market_ops.crawl_batches '
+                                'ORDER BY batch_date DESC LIMIT 1').fetchone()
+        if newest:
+            C.supersede_older_batches(target,newest['batch_date'],now)
+        batch = C.select_batch(target,batch_id,now=now,priority=cfg.crawl.get('scope_priority','default'))
         if batch is None:
             return {'status':'nothing_due','source_status':'NO_NEW_DATA','attempted':0,
                     'snapshot_date':now.astimezone(cfg.timezone).date(),'batch_id':batch_id,
@@ -545,6 +551,10 @@ def run_queue(target, *, cfg=None, max_scopes=20, create_batch=False, batch_id=N
                 'worker_policy_version':'readme-v1','batch_summary':summary,
                 'host_state':summary['host_state'],'work_remaining':summary['work_remaining'],
                 'details_committed':0,'listings_committed':0,'jobs_skipped':0}
+            if cfg.crawl.get('scope_priority','default') in ('detail_first','detail_only'):
+                # Detail sessions (crawl_uc.ps1) stop on work_remaining=false; jobs still
+                # waiting for detail in scopes closed by the listing run are work too.
+                result['work_remaining'] = bool(summary['work_remaining'] or summary['jobs']['pending'])
             if worker is not None:result.update(worker.metrics())
             return result
         gate = C.host_gate(target,now,refresh=True)

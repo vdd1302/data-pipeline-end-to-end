@@ -3,6 +3,7 @@
 The session is transferred through process stdin and never written to reports.
 No user account or password is created or changed.
 """
+import argparse
 import json
 from pathlib import Path
 import subprocess
@@ -13,6 +14,9 @@ BROWSER = 'topcv-market-e2e-market-scheduler-1'
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--slug', default='topcv-market', help='dashboard slug, e.g. topcv-it-overview')
+    slug = parser.parse_args().slug
     session_code = '''
 from superset.app import create_app
 app=create_app()
@@ -40,7 +44,7 @@ driver=webdriver.Chrome(service=Service('/usr/bin/chromedriver'),options=options
 try:
  driver.get('http://host.docker.internal:8090/login/')
  driver.add_cookie({'name':'session','value':PRIVATE_COOKIE,'path':'/'})
- driver.get('http://host.docker.internal:8090/superset/dashboard/topcv-market/')
+ driver.get('http://host.docker.internal:8090/superset/dashboard/'+SLUG+'/')
  for _ in range(60):
   time.sleep(1)
   text=driver.find_element('tag name','body').text
@@ -50,7 +54,7 @@ try:
  driver.save_screenshot('/tmp/market-dashboard.png')
  text=driver.find_element('tag name','body').text
  errors=driver.get_log('browser')
- result={'url_path':'/superset/dashboard/topcv-market/',
+ result={'url_path':'/superset/dashboard/'+SLUG+'/',
    'dashboard_title_visible':'TopCV' in driver.title or 'TopCV' in text,
    'chart_titles_visible':text.count('Market |'),
    'login_required':'/login/' in driver.current_url,
@@ -62,17 +66,19 @@ try:
 finally:
  driver.quit()
 '''
-    browser_code = 'PRIVATE_COOKIE=' + repr(values[0]) + '\n' + browser_code
+    browser_code = 'PRIVATE_COOKIE=' + repr(values[0]) + '\nSLUG=' + repr(slug) + '\n' + browser_code
     result = subprocess.run(['docker','exec','-i',BROWSER,'python'],input=browser_code,
         capture_output=True,text=True,encoding='utf-8',timeout=120)
     reports = [line.split('=',1)[1] for line in result.stdout.splitlines() if line.startswith('UI_RESULT=')]
     if result.returncode or not reports:
-        raise RuntimeError('Dashboard browser verification failed; private session was not logged')
+        raise RuntimeError('Dashboard browser verification failed; private session was not logged. '
+                           + 'Browser stderr tail: ' + result.stderr[-600:].replace(values[0], '[REDACTED]'))
     report = json.loads(reports[-1])
-    destination = ROOT/'artifacts/market/dashboard.png'
+    suffix = '' if slug == 'topcv-market' else '-' + slug
+    destination = ROOT/('artifacts/market/dashboard' + suffix + '.png')
     subprocess.run(['docker','cp',BROWSER+':/tmp/market-dashboard.png',str(destination)],
                     check=True,capture_output=True)
-    (ROOT/'artifacts/market/dashboard-ui.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
+    (ROOT/('artifacts/market/dashboard-ui' + suffix + '.json')).write_text(json.dumps(report,indent=2),encoding='utf-8')
     print(json.dumps(report,indent=2))
     return 0 if report['dashboard_title_visible'] and not report['login_required'] and not report['chart_error_visible'] and not report['still_loading'] else 1
 

@@ -1,22 +1,4 @@
-"""Bộ chọn DOM TopCV đã đối chiếu với ``tests/topcv_real/*.html``.
 
-SỬA: tách riêng Listing, Standard, Quick View và Brand; không dùng bộ chọn
-toàn trang để lấy nội dung công việc chính. Các CSS dưới đây là bằng chứng
-từ chín fixture, không phải cam kết DOM TopCV bất biến hay locator Selenium UI.
-
-Parser phải chọn root đúng layout, loại RELATED_CONTAINERS rồi mới dùng các
-bộ chọn con. Hai bản detail cũ trong ``data/debug/`` còn cung cấp bằng chứng
-JSON-LD và header công ty tương thích ngược. ``None`` nghĩa là fixture không
-có trường/cấu trúc đã xác minh;
-không truyền None vào BeautifulSoup.select(). Label aliases dùng so khớp sau
-khi chuẩn hoá khoảng trắng, bỏ dấu hai chấm/chú thích con và casefold; giá trị
-raw không được đổi theo label. Nhãn tiếng Anh của các section đã xuất hiện
-trong detail_standard_lgcns.html; các bản dịch metadata tiếng Anh là aliases
-tương thích về ngữ nghĩa, chưa phải bằng chứng có layout metadata tiếng Anh.
-"""
-
-
-# SỬA: chỉ lấy card con trực tiếp của listing để tránh danh sách gợi ý lồng nhau.
 LISTING_ROOT = ".job-list-search-result"
 LISTING_CARD = ":scope > .job-item-search-result"
 LISTING_EMPTY = ".none-suitable-job__content"
@@ -39,8 +21,6 @@ CARD_TAG_TOOLTIPS = ".tag [data-original-title], .tag-quickview .item-tag[data-o
 CARD_BADGES = ".box-label-top .label, .tag-diamond-employer, .tag-job-flash"
 TOOLTIP_ATTRIBUTE = "data-original-title"
 
-
-# SỬA: các vùng này có ID, lương và mô tả của công việc KHÁC.
 RELATED_CONTAINERS = ".box-job-similar, .box-job-information-job-similar, .premium-job-company"
 
 
@@ -144,7 +124,6 @@ SECTION_LABEL_ALIASES = {
     "working_time_raw": ("thời gian làm việc", "work schedule"),
 }
 
-# SỬA: label ngắn Địa điểm trong company-info nghĩa là địa chỉ CÔNG TY.
 # Parser chọn company_address_raw bằng ngữ cảnh company, không ghi đè workplace.
 LABEL_ALIASES = {
     "salary_raw": ("mức lương", "salary"),
