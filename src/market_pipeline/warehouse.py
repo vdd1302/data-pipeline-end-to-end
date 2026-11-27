@@ -155,6 +155,8 @@ def fact_record(cleaned, *, salary_raw=None):
     """Pure, auditable missing-data policy, preserving partial observations."""
     if cleaned['cleaning_status'] == 'failed' or not cleaned.get('canonical_job_url'):
         raise ValueError('Missing posting identity, title or canonical job URL')
+    if cleaned['job_title_clean'] is None:
+        raise ValueError('NULL is forbidden in warehouse facts')
     name = cleaned.get('position_name')
     position_id = POSITION_IDS.get(name, 'unknown')
     position_status = ('unclassified' if position_id == 'unknown' else
@@ -197,7 +199,6 @@ def fact_record(cleaned, *, salary_raw=None):
         'posting_natural_key': cleaned['posting_natural_key'],
         'crawl_run_id': cleaned['crawl_run_id'], 'raw_job_id': cleaned['raw_job_id'],
         'source_job_id': cleaned['source_job_id'],
-        'canonical_job_url': cleaned['canonical_job_url'],
         'snapshot_date': cleaned['snapshot_date'], 'scraped_at': cleaned['scraped_at'],
         'posting_key': cleaned['posting_natural_key'],
         'snapshot_date_key': date_key,
@@ -207,12 +208,9 @@ def fact_record(cleaned, *, salary_raw=None):
         'company_key': _text(cleaned.get('company_natural_key'), 'unknown'),
         'experience_key': exp_key,
         'position_status': position_status,
-        'job_title': cleaned['job_title_clean'],
-        'job_level': _text(cleaned.get('job_level_clean'), UNKNOWN),
         'job_description': _text(cleaned.get('job_description_clean')),
         'job_requirements': _text(cleaned.get('job_requirements_clean')),
         'benefits': _text(cleaned.get('benefits_clean')),
-        'posting_count': 1,
         **{key: value if value is not None else -1 for key, value in salary_values.items()},
         'salary_min_known': salary_values['salary_min_vnd'] is not None,
         'salary_max_known': salary_values['salary_max_vnd'] is not None,
@@ -227,15 +225,10 @@ def fact_record(cleaned, *, salary_raw=None):
         'experience_max_years': cleaned.get('experience_max_years') if cleaned.get('experience_max_years') is not None else -1,
         'experience_min_known': cleaned.get('experience_min_years') is not None,
         'experience_max_known': cleaned.get('experience_max_years') is not None,
-        'experience_bucket': _text(cleaned.get('experience_bucket'), UNKNOWN),
-        'posted_date_label': _text(cleaned.get('posted_date')),
-        'deadline_date_label': _text(cleaned.get('deadline_date')),
-        # A capture does not prove first market appearance or disappearance.
-        'is_new': False,
-        'is_continuing': False,
-        'is_reappeared': False,
-        'lifecycle_status': 'unknown',
-        'content_changed_flag': bool(cleaned.get('content_changed_flag', False)),
+        # Not stored here (see sql/migrations/20261127_slim_fct_job_snapshot.sql):
+        # title/level/URL live in dim_job_posting, the experience bucket in
+        # dim_experience, date labels in dim_date; the view job_snapshot_full
+        # serves the constant lifecycle columns and derives content_changed_flag.
         'observation_method': _text(cleaned.get('observation_method'), 'unknown'),
         'is_temporal_eligible': cleaned['is_temporal_eligible'],
         'cleaning_status': cleaned['cleaning_status'],
@@ -248,21 +241,35 @@ def fact_record(cleaned, *, salary_raw=None):
     return result
 
 
+def posting_dimension_record(cleaned, record):
+    """dim_job_posting row: the latest title/level/URL/content of one posting."""
+    return {
+        'posting_key': record['posting_key'],
+        'posting_natural_key': record['posting_natural_key'],
+        'source_job_id': record['source_job_id'],
+        'canonical_job_url': cleaned['canonical_job_url'],
+        'job_title': cleaned['job_title_clean'],
+        'job_level': _text(cleaned.get('job_level_clean'), UNKNOWN),
+        'job_description': record['job_description'],
+        'job_requirements': record['job_requirements'],
+        'benefits': record['benefits'],
+    }
+
+
 def load_record(conn, cleaned, *, salary_raw=None):
     record = fact_record(cleaned, salary_raw=salary_raw)
     pid = record['position_id']
     # 1. Dimension dim_job_posting
+    posting = posting_dimension_record(cleaned, record)
     conn.execute('''INSERT INTO market_dw.dim_job_posting
         (posting_key, posting_natural_key, source_job_id, canonical_job_url, job_title, job_level, job_description, job_requirements, benefits)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+        VALUES (%(posting_key)s,%(posting_natural_key)s,%(source_job_id)s,%(canonical_job_url)s,%(job_title)s,
+                %(job_level)s,%(job_description)s,%(job_requirements)s,%(benefits)s)
         ON CONFLICT (posting_key) DO UPDATE SET canonical_job_url=EXCLUDED.canonical_job_url,
         posting_natural_key=EXCLUDED.posting_natural_key,
         job_title=EXCLUDED.job_title,job_level=EXCLUDED.job_level,
         job_description=EXCLUDED.job_description,job_requirements=EXCLUDED.job_requirements,
-        benefits=EXCLUDED.benefits''',
-        (record['posting_key'], record['posting_natural_key'], record['source_job_id'], record['canonical_job_url'],
-         record['job_title'], record['job_level'], record['job_description'],
-         record['job_requirements'], record['benefits']))
+        benefits=EXCLUDED.benefits''', posting)
     # 2. Dimension dim_date
     dates_to_insert = [record['snapshot_date']]
     if isinstance(cleaned.get('posted_date'), (date, datetime)):

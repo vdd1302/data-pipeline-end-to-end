@@ -128,7 +128,7 @@ GROUP BY b.batch_id,b.batch_date,b.expected_scopes,b.status;
 -- a missing posting in a partial crawl never proves closure or market growth.
 CREATE OR REPLACE VIEW market_dw.published_jobs AS
 SELECT f.*,a.record_level,'UNKNOWN'::text AS observed_lifecycle_status
-FROM market_dw.fct_job_snapshot f
+FROM market_dw.job_snapshot_full f
 JOIN market_ops.raw_ingest_accounting a ON a.raw_job_id=f.raw_job_id
     AND a.cleaning_version=f.cleaning_version AND a.disposition='LOADED' AND a.publication_ready
 JOIN market_ops.publication_state p ON p.id=1 AND p.cleaning_version=a.cleaning_version;

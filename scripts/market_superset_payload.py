@@ -123,6 +123,9 @@ def publish(reader_url, *, validate=True):
                 if dataset_name == 'collection_overview' and metrics[0]['label'] == 'listing_only_fraction':
                     form['number_format'] = '.1%'
             if viz_type == 'echarts_timeseries_bar':
+                # The category already sits on x_axis; repeating it in groupby makes the
+                # frontend query select the column twice ("Duplicate column/metric labels").
+                form['groupby'] = []
                 form['orientation'] = 'horizontal'
                 form['order_desc'] = True
                 form['x_axis_sort'] = metrics[0]['label']

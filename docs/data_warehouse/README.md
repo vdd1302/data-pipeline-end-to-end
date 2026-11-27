@@ -5,7 +5,7 @@
 ## Layers
 
 - `staging.job_observations_clean`: 45-field normalized observation, keyed by Raw provenance.
-- `market_dw`: **1 Fact + 7 Dimensions + 2 Bridges** (51 Fact columns after the additional `lifecycle_status`), a star schema with many-to-many extensions.
+- `market_dw`: **1 Fact + 7 Dimensions + 2 Bridges** (39 physical Fact columns since migration `sql/migrations/20261127_slim_fct_job_snapshot.sql`), a star schema with many-to-many extensions. The view `market_dw.job_snapshot_full` rebuilds the previous 51-column fact shape for BI views.
 - `market_ops`: `scope_queue`, `host_backoff`, `mapping_errors`, `refresh_checkpoint`, `refresh_log` for operations/checkpoints. **Not dimensions/facts.**
 
 ## Data model — 10 tables
@@ -38,15 +38,28 @@ erDiagram
   dim_skill ||--o{ bridge_job_skill : skill
 ```
 
-## Fact fields by group
+## Fact fields by group (39 physical columns)
 
-- Identity/source: `posting_natural_key`, `crawl_run_id`, `raw_job_id`, `source_job_id`, `canonical_job_url`, `posting_key`, `scraped_at`, `snapshot_date`.
+- Identity/source: `posting_natural_key`, `crawl_run_id`, `raw_job_id`, `source_job_id`, `posting_key`, `scraped_at`, `snapshot_date`.
 - Date keys: `snapshot_date_key`, `posted_date_key`, `deadline_date_key`; missing dates use `-1` rather than inventing a date.
 - Dimension FKs: `position_id`, `company_key`, `experience_key`.
-- Content/classification: `position_status`, `job_title`, `job_level`, `job_description`, `job_requirements`, `benefits`, `posting_count`.
+- Content/classification: `position_status`, `job_description`, `job_requirements`, `benefits` (kept per snapshot: `dim_job_posting` holds only the latest text).
 - Salary: `salary_min_vnd`, `salary_max_vnd`, `salary_midpoint_vnd`, flags `salary_min_known`, `salary_max_known`, `salary_midpoint_known`, `salary_disclosed_flag`, `salary_negotiable_flag`, `salary_status`, `salary_currency`, `salary_period`, `salary_label`.
-- Experience: `experience_min_years`, `experience_max_years`, min/max known flags, `experience_bucket`.
-- Lifecycle/time/provenance: `posted_date_label`, `deadline_date_label`, booleans `is_new`, `is_continuing`, `is_reappeared`, `lifecycle_status` (defaults unknown), `content_changed_flag`, `observation_method`, `is_temporal_eligible`, `cleaning_status`, `quality_flags`, `content_hash`, `cleaning_version`.
+- Experience: `experience_min_years`, `experience_max_years`, min/max known flags.
+- Provenance: `observation_method`, `is_temporal_eligible`, `cleaning_status`, `quality_flags`, `content_hash`, `cleaning_version`.
+
+### Columns served by `market_dw.job_snapshot_full` instead of being stored
+
+| Column | Source |
+|---|---|
+| `canonical_job_url`, `job_title`, `job_level` | `dim_job_posting` via `posting_key` |
+| `experience_bucket` | `dim_experience` via `experience_key` |
+| `posted_date_label`, `deadline_date_label` | `dim_date` via the date key (`-1` → `Chưa công bố`) |
+| `posting_count` | constant `1` (one row = one observation) |
+| `is_new`, `is_continuing`, `is_reappeared`, `lifecycle_status` | constants `false` / `'unknown'`: one capture does not prove lifecycle |
+| `content_changed_flag` | `content_hash` differs from the previous snapshot of the same posting |
+
+Per-observation history of title/level/URL/experience/dates remains in `staging.job_observations_clean`.
 
 **No-null contract:** all physical DW columns are NOT NULL. Unknown numeric values store `-1` AND corresponding boolean known flags. Do not compute averages without known flag; unknown lifecycle is explicitly `lifecycle_status='unknown'` because the historic false boolean flags alone do not prove status.
 

@@ -157,7 +157,6 @@ CREATE TABLE IF NOT EXISTS market_dw.fct_job_snapshot (
     crawl_run_id UUID NOT NULL,
     raw_job_id BIGINT NOT NULL UNIQUE,
     source_job_id TEXT NOT NULL,
-    canonical_job_url TEXT NOT NULL,
     snapshot_date DATE NOT NULL,
     scraped_at TIMESTAMPTZ NOT NULL,
     -- Foreign Keys to Dimensions (7 Dimension FK roles)
@@ -170,12 +169,11 @@ CREATE TABLE IF NOT EXISTS market_dw.fct_job_snapshot (
     experience_key TEXT NOT NULL REFERENCES market_dw.dim_experience(experience_key),
     -- Business attributes & measures
     position_status TEXT NOT NULL,
-    job_title TEXT NOT NULL,
-    job_level TEXT NOT NULL,
+    -- Per-snapshot text (dim_job_posting keeps only the latest version).
+    -- job_title/job_level/canonical_job_url live in dim_job_posting only.
     job_description TEXT NOT NULL,
     job_requirements TEXT NOT NULL,
     benefits TEXT NOT NULL,
-    posting_count INTEGER NOT NULL DEFAULT 1 CHECK (posting_count = 1),
     salary_min_vnd NUMERIC NOT NULL CHECK (salary_min_vnd >= -1),
     salary_max_vnd NUMERIC NOT NULL CHECK (salary_max_vnd >= -1),
     salary_midpoint_vnd NUMERIC NOT NULL CHECK (salary_midpoint_vnd >= -1),
@@ -192,17 +190,8 @@ CREATE TABLE IF NOT EXISTS market_dw.fct_job_snapshot (
     experience_max_years NUMERIC NOT NULL CHECK (experience_max_years >= -1),
     experience_min_known BOOLEAN NOT NULL,
     experience_max_known BOOLEAN NOT NULL,
-    experience_bucket TEXT NOT NULL,
-    posted_date_label TEXT NOT NULL,
-    deadline_date_label TEXT NOT NULL,
-    is_new BOOLEAN NOT NULL DEFAULT FALSE,
-    is_continuing BOOLEAN NOT NULL DEFAULT FALSE,
-    is_reappeared BOOLEAN NOT NULL DEFAULT FALSE,
-    -- Legacy boolean lifecycle flags default FALSE; unknown is explicitly
-    -- recorded separately so FALSE cannot be interpreted as verified absence.
-    lifecycle_status TEXT NOT NULL DEFAULT 'unknown'
-      CHECK (lifecycle_status IN ('unknown','new','continuing','reappeared')),
-    content_changed_flag BOOLEAN NOT NULL DEFAULT FALSE,
+    -- experience_bucket -> dim_experience; date labels -> dim_date; lifecycle
+    -- constants and content_changed_flag -> view market_dw.job_snapshot_full.
     observation_method TEXT NOT NULL,
     is_temporal_eligible BOOLEAN NOT NULL,
     cleaning_status TEXT NOT NULL,
@@ -221,10 +210,6 @@ ALTER TABLE market_dw.fct_job_snapshot ADD COLUMN IF NOT EXISTS posted_date_key 
 ALTER TABLE market_dw.fct_job_snapshot ADD COLUMN IF NOT EXISTS deadline_date_key INTEGER NOT NULL DEFAULT -1 REFERENCES market_dw.dim_date(date_key);
 ALTER TABLE market_dw.fct_job_snapshot ADD COLUMN IF NOT EXISTS salary_disclosed_flag BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE market_dw.fct_job_snapshot ADD COLUMN IF NOT EXISTS salary_negotiable_flag BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE market_dw.fct_job_snapshot ADD COLUMN IF NOT EXISTS is_new BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE market_dw.fct_job_snapshot ADD COLUMN IF NOT EXISTS is_continuing BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE market_dw.fct_job_snapshot ADD COLUMN IF NOT EXISTS is_reappeared BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE market_dw.fct_job_snapshot ADD COLUMN IF NOT EXISTS content_changed_flag BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- ----------------------------------------------------------------------------
 -- BRIDGE 1: BRIDGE_JOB_LOCATION (Liên kết nhiều-nhiều Tin ↔ Địa điểm)
@@ -249,20 +234,54 @@ CREATE TABLE IF NOT EXISTS market_dw.bridge_job_skill (
     FOREIGN KEY (posting_natural_key,crawl_run_id) REFERENCES market_dw.fct_job_snapshot
 );
 
-ALTER TABLE market_dw.fct_job_snapshot ADD COLUMN IF NOT EXISTS lifecycle_status TEXT NOT NULL DEFAULT 'unknown';
-
 -- ============================================================================
 -- ANALYTICAL VIEWS FOR BI & APACHE SUPERSET
 -- ============================================================================
 -- Views are stable BI contracts. Do not CASCADE-drop dependent datasets on
 -- initialization/refresh. Incompatible changes require reviewed migration.
+
+-- The slim fact (39 columns) plus the columns served from dimensions or
+-- derived, in the column order of the former 51-column fact.
+CREATE OR REPLACE VIEW market_dw.job_snapshot_full AS
+SELECT f.posting_natural_key, f.crawl_run_id, f.raw_job_id, f.source_job_id,
+       jp.canonical_job_url,
+       f.snapshot_date, f.scraped_at, f.posting_key, f.snapshot_date_key,
+       f.posted_date_key, f.deadline_date_key, f.position_id, f.company_key, f.experience_key,
+       f.position_status,
+       jp.job_title, jp.job_level,
+       f.job_description, f.job_requirements, f.benefits,
+       1 AS posting_count,
+       f.salary_min_vnd, f.salary_max_vnd, f.salary_midpoint_vnd,
+       f.salary_min_known, f.salary_max_known, f.salary_midpoint_known,
+       f.salary_disclosed_flag, f.salary_negotiable_flag, f.salary_status,
+       f.salary_currency, f.salary_period, f.salary_label,
+       f.experience_min_years, f.experience_max_years, f.experience_min_known, f.experience_max_known,
+       e.experience_bucket,
+       CASE WHEN f.posted_date_key = -1 THEN 'Chưa công bố'
+            ELSE to_char(pd.full_date, 'YYYY-MM-DD') END AS posted_date_label,
+       CASE WHEN f.deadline_date_key = -1 THEN 'Chưa công bố'
+            ELSE to_char(dd.full_date, 'YYYY-MM-DD') END AS deadline_date_label,
+       -- A capture does not prove first market appearance or disappearance.
+       false AS is_new, false AS is_continuing, false AS is_reappeared,
+       COALESCE(f.content_hash <> lag(f.content_hash) OVER (
+                    PARTITION BY f.posting_natural_key ORDER BY f.scraped_at, f.raw_job_id), false)
+           AS content_changed_flag,
+       f.observation_method, f.is_temporal_eligible, f.cleaning_status, f.quality_flags,
+       f.content_hash, f.cleaning_version,
+       'unknown'::text AS lifecycle_status
+FROM market_dw.fct_job_snapshot f
+JOIN market_dw.dim_job_posting jp ON jp.posting_key = f.posting_key
+JOIN market_dw.dim_experience e   ON e.experience_key = f.experience_key
+JOIN market_dw.dim_date pd        ON pd.date_key = f.posted_date_key
+JOIN market_dw.dim_date dd        ON dd.date_key = f.deadline_date_key;
+
 CREATE OR REPLACE VIEW market_dw.jobs AS
 SELECT f.posting_natural_key, f.crawl_run_id, f.raw_job_id, f.source_job_id, f.canonical_job_url, f.snapshot_date, f.scraped_at, f.posting_key, f.snapshot_date_key, f.posted_date_key, f.deadline_date_key, f.position_id, f.company_key, f.experience_key, f.position_status, f.job_title, f.job_level, f.job_description, f.job_requirements, f.benefits, f.posting_count, f.salary_min_vnd, f.salary_max_vnd, f.salary_midpoint_vnd, f.salary_min_known, f.salary_max_known, f.salary_midpoint_known, f.salary_disclosed_flag, f.salary_negotiable_flag, f.salary_status, f.salary_currency, f.salary_period, f.salary_label, f.experience_min_years, f.experience_max_years, f.experience_min_known, f.experience_max_known, f.experience_bucket, f.posted_date_label, f.deadline_date_label, f.is_new, f.is_continuing, f.is_reappeared, f.content_changed_flag, f.observation_method, f.is_temporal_eligible, f.cleaning_status, f.quality_flags, f.content_hash, f.cleaning_version, p.position_name, p.in_scope, c.company_name, c.company_size, c.industry,
        COALESCE(l.cities,'Chưa xác định') AS cities,
        COALESCE(l.locations,'Chưa xác định') AS locations,
        COALESCE(s.skills,'Chưa công bố') AS skills,
        f.lifecycle_status
-FROM market_dw.fct_job_snapshot f
+FROM market_dw.job_snapshot_full f
 JOIN market_dw.dim_position p USING (position_id)
 JOIN market_dw.dim_company c USING (company_key)
 LEFT JOIN LATERAL (
